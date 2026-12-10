@@ -21,13 +21,14 @@ const DEFAULTS = { net: false, write: "package", env: [], pid: true };
 function die(msg) { console.error("FEHLER: " + msg); process.exit(2); }
 
 function parseArgs(argv) {
-  const o = { project: process.cwd(), policy: null, registry: null, strict: false, init: false, help: false, specs: [] };
+  const o = { project: process.cwd(), policy: null, registry: null, strict: false, verbose: false, init: false, help: false, specs: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--project") o.project = path.resolve(argv[++i] || die("--project braucht ein Verzeichnis"));
     else if (a === "--policy") o.policy = path.resolve(argv[++i] || die("--policy braucht eine Datei"));
     else if (a === "--registry") o.registry = argv[++i] || die("--registry braucht eine URL");
     else if (a === "--strict") o.strict = true;
+    else if (a === "--verbose") o.verbose = true;
     else if (a === "--init") o.init = true;
     else if (a === "-h" || a === "--help") o.help = true;
     else if (a.startsWith("--")) die("Unbekannte Option " + a);
@@ -46,15 +47,21 @@ function usage() {
   --policy FILE     Rechte-Datei (Standard: <Projekt>/sandbox-policy.json)
   --registry URL    npm-Registry (Standard: die von npm eingestellte)
   --strict          Fehler, wenn ein Paket mit Skripten NICHT in der Policy steht (fuer CI)
+  --verbose         Ausgabe der Build-Skripte auch bei Erfolg zeigen
   --init            Leere sandbox-policy.json anlegen und beenden
 
 Policy-Datei:
   { "default":  { "net": false, "write": "package", "env": [], "pid": true },
-    "packages": { "sqlite3": { "net": true, "reason": "laedt Binary nach" },
+    "packages": { "sqlite3@5.1.6": { "net": true, "reason": "laedt Binary nach" },
                   "evil-pkg": { "skip": true } } }
 
+  Schluessel "name@version" gilt nur fuer genau diese Version: eine neue Version muss neu
+  freigegeben werden. Ein Schluessel nur mit Namen gilt fuer jede Version (--strict lehnt das ab).
+
   net    Netzwerk erlauben (sonst --unshare-net)
-  write  "none" = nichts beschreibbar, "package" = nur das Paketverzeichnis, "project" = ganzes Projekt
+  write  "none" = nichts beschreibbar, "package" = nur das Paketverzeichnis,
+         "project" = ganzes Projekt les- und schreibbar (weit, nur wenn unbedingt noetig)
+         Lesbar sind sonst nur node_modules, package.json und System-Bibliotheken.
   env    Liste von Env-Variablen, die durchgereicht werden (Standard: keine)
   pid    eigener PID-Namespace
   skip   Skripte dieses Pakets nie ausfuehren`);
@@ -115,12 +122,34 @@ function findScriptPackages(project) {
   return found;
 }
 
+// Nur das Noetigste einbinden (kein "--ro-bind / /"): weder Home, noch .env/src des Projekts,
+// noch andere Mounts sind in der Sandbox sichtbar.
+function systemMounts() {
+  const a = [];
+  for (const d of ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64"]) {
+    let st;
+    try { st = fs.lstatSync(d); } catch { continue; }
+    if (st.isSymbolicLink()) a.push("--symlink", fs.readlinkSync(d), d);
+    else a.push("--ro-bind", d, d);
+  }
+  for (const f of ["/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group",
+    "/etc/ld.so.cache", "/etc/ssl", "/etc/ca-certificates", "/etc/alternatives"]) a.push("--ro-bind-try", f, f);
+  // node selbst (z.B. nvm in /home/..., /opt/...) muss lesbar sein, falls es nicht unter /usr liegt
+  const nodePrefix = path.resolve(path.dirname(process.execPath), "..");
+  if (!nodePrefix.startsWith("/usr") && nodePrefix !== "/") a.push("--ro-bind-try", nodePrefix, nodePrefix);
+  return a;
+}
+
 function bwrapArgs(project, pkgDir, perms, cmd, registry) {
   const rel = path.relative(project, pkgDir).split(path.sep).join("/");
-  const a = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"];
-  if (perms.write === "project") a.push("--bind", project, "/work");
-  else {
-    a.push("--ro-bind", project, "/work");
+  const a = [...systemMounts(), "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"];
+  if (perms.write === "project") {
+    // ausdruecklich weit: das ganze Projekt les- und schreibbar
+    a.push("--bind", project, "/work");
+  } else {
+    // eng: nur package.json + node_modules (lesbar), optional das eigene Paket schreibbar
+    a.push("--ro-bind-try", path.join(project, "package.json"), "/work/package.json");
+    a.push("--ro-bind", path.join(project, "node_modules"), "/work/node_modules");
     if (perms.write === "package") a.push("--bind", pkgDir, "/work/" + rel);
   }
   a.push("--chdir", "/work/" + rel);
@@ -148,6 +177,15 @@ function commandFor(p) {
     parts.push(g ? `node ${g} rebuild` : "npm rebuild --foreground-scripts");
   }
   return ["sh", "-c", parts.join(" && ")];
+}
+
+// Policy-Eintrag suchen: erst "name@version" (gepinnt), dann "name" (gilt fuer jede Version).
+function lookupPolicy(policy, name, version) {
+  const pinnedKey = `${name}@${version}`;
+  if (Object.prototype.hasOwnProperty.call(policy.packages, pinnedKey)) return { entry: policy.packages[pinnedKey], pinned: true, key: pinnedKey };
+  if (Object.prototype.hasOwnProperty.call(policy.packages, name)) return { entry: policy.packages[name], pinned: false, key: name };
+  const other = Object.keys(policy.packages).filter((k) => k.startsWith(name + "@"));
+  return { entry: null, pinned: false, key: null, otherVersions: other };
 }
 
 function hintFor(output) {
@@ -188,13 +226,22 @@ function main() {
   console.log(`\n[2/2] ${pkgs.length} Paket(e) mit Build-Skripten gefunden.`);
   const results = [];
   for (const p of pkgs) {
-    const listed = Object.prototype.hasOwnProperty.call(policy.packages, p.name);
-    const perms = { ...policy.def, ...(policy.packages[p.name] || {}) };
     const label = `${p.name}@${p.version}`;
+    const look = lookupPolicy(policy, p.name, p.version);
+    const listed = Boolean(look.entry);
+    const perms = { ...policy.def, ...(look.entry || {}) };
+    const stale = !listed && look.otherVersions && look.otherVersions.length
+      ? ` NEUE VERSION: Freigabe gilt nur fuer ${look.otherVersions.join(", ")}`
+      : "";
     const what = [...p.hooks, p.gyp ? "node-gyp" : null].filter(Boolean).join("+");
 
     if (perms.skip) { results.push({ label, status: "UEBERSPRUNGEN", note: "skip in Policy" }); console.log(`  - ${label} (${what}): uebersprungen`); continue; }
-    if (o.strict && !listed) { results.push({ label, status: "NICHT ERLAUBT", note: "nicht in Policy (--strict)" }); console.log(`  x ${label} (${what}): nicht in der Policy (--strict)`); continue; }
+    if (o.strict && (!listed || (!look.pinned && !perms.skip))) {
+      const why = !listed ? "nicht in Policy (--strict)" + stale : `Eintrag "${look.key}" ohne Version - bitte als "${label}" festnageln (--strict)`;
+      results.push({ label, status: "NICHT ERLAUBT", note: why });
+      console.log(`  x ${label} (${what}): ${why}`);
+      continue;
+    }
 
     const args = bwrapArgs(o.project, p.dir, perms, commandFor(p), o.registry);
     const r = spawnSync("bwrap", args, { encoding: "utf8", timeout: 600000, maxBuffer: 64 * 1024 * 1024 });
@@ -203,12 +250,13 @@ function main() {
     if (r.status === 0) {
       // Skript lief durch, wollte aber ins Netz? Verdaechtig, wenn die Policy kein Netzwerk erlaubt.
       const netTry = !perms.net && hintFor(out).some((h) => h.net);
-      results.push({ label, status: netTry ? "OK (WARNUNG)" : "OK", note: rights + (listed ? "" : " (Standard)") + (netTry ? " - Skript wollte ins Netzwerk (blockiert)!" : "") });
+      results.push({ label, status: netTry ? "OK (WARNUNG)" : "OK", note: rights + (listed ? (look.pinned ? "" : " (Freigabe ohne Version)") : " (Standard)" + stale) + (netTry ? " - Skript wollte ins Netzwerk (blockiert)!" : "") });
       console.log(`  ${netTry ? "~" : "+"} ${label} (${what}) OK  [${rights}]`);
+      if (o.verbose && !netTry) console.log(out.split("\n").map((l) => "      " + l).join("\n"));
       if (netTry) console.log("      WARNUNG: Das Skript hat versucht, das Netzwerk zu benutzen (blockiert). Ausgabe:\n" + out.split("\n").slice(-6).map((l) => "        " + l).join("\n"));
     } else {
       const hints = hintFor(out);
-      results.push({ label, status: "FEHLER", note: rights, name: p.name, hints });
+      results.push({ label, status: "FEHLER", note: rights + stale, name: p.name, hints });
       console.log(`  ! ${label} (${what}) FEHLER  [${rights}]`);
       console.log(out.split("\n").slice(-8).map((l) => "      " + l).join("\n"));
     }
@@ -222,7 +270,7 @@ function main() {
   if (failed.length) {
     console.log("\nFehlgeschlagen. Braucht das Paket wirklich mehr Rechte? Dann bewusst in sandbox-policy.json freigeben, z.B.:");
     const sugg = {};
-    for (const f of failed) if (f.hints.length) sugg[f.name] = Object.assign({}, ...f.hints, { reason: "TODO: warum?" });
+    for (const f of failed) if (f.hints.length) sugg[f.label] = Object.assign({}, ...f.hints, { reason: "TODO: warum?" });
     console.log(Object.keys(sugg).length ? JSON.stringify({ packages: sugg }, null, 2) : "  (keine eindeutige Ursache erkannt - Ausgabe oben pruefen)");
   }
   if (denied.length) console.log("\nNicht erlaubt (--strict): neue Pakete mit Skripten erst pruefen, dann in die Policy eintragen: " + denied.map((d) => d.label).join(", "));

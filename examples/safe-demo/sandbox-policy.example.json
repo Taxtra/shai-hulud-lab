@@ -1,6 +1,6 @@
 {
   "default": { "net": false, "write": "package", "env": [], "pid": true },
   "packages": {
-    "sqlite3": { "net": true, "reason": "laedt vorkompiliertes Binary nach (node-pre-gyp)" }
+    "sqlite3@5.1.6": { "net": true, "reason": "laedt vorkompiliertes Binary nach (node-pre-gyp)" }
   }
 }

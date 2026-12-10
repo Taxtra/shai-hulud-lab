@@ -96,9 +96,14 @@ Policy (`sandbox-policy.json` im Projekt, gehoert ins Git, damit ihr alle diesel
 ```json
 {
   "default":  { "net": false, "write": "package", "env": [], "pid": true },
-  "packages": { "sqlite3": { "net": true, "reason": "laedt Binary nach" } }
+  "packages": { "sqlite3@5.1.6": { "net": true, "reason": "laedt Binary nach" } }
 }
 ```
+
+Freigaben gelten pro Version: `"sqlite3@5.1.6"` erlaubt nur genau diese Version, eine neue Version
+muss neu freigegeben werden (`--strict` lehnt Eintraege ohne Version ab). In der Sandbox lesbar sind
+nur `node_modules`, `package.json` und System-Bibliotheken, nicht `.env`, Quellcode oder dein Home.
+`--verbose` zeigt die Ausgabe der Skripte auch bei Erfolg.
 
 Scheitert ein Paket, schlaegt das Tool den noetigen Policy-Eintrag vor; ihr entscheidet im Team,
 ob ihr ihn freigebt. `"skip": true` fuehrt die Skripte eines Pakets nie aus. Skripte, die im Install
