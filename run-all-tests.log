@@ -1,0 +1,152 @@
+==========================================
+0. Vorbereitung: Lab sauber starten & Pakete veroeffentlichen
+==========================================
+ Container lab-victim-a Stopping 
+ Container lab-victim-b Stopping 
+ Container lab-victim-a Stopped 
+ Container lab-victim-a Removing 
+ Container lab-victim-a Removed 
+ Container lab-victim-b Stopped 
+ Container lab-victim-b Removing 
+ Container lab-victim-b Removed 
+ Container lab-sink Stopping 
+ Container lab-verdaccio Stopping 
+ Container lab-verdaccio Stopped 
+ Container lab-verdaccio Removing 
+ Container lab-verdaccio Removed 
+ Container lab-sink Stopped 
+ Container lab-sink Removing 
+ Container lab-sink Removed 
+ Volume shai-hulud-lab_verdaccio-storage Removing 
+ Network shai-hulud-lab_lab Removing 
+ Network shai-hulud-lab_edge Removing 
+ Volume shai-hulud-lab_verdaccio-storage Removed 
+ Network shai-hulud-lab_lab Removed 
+ Network shai-hulud-lab_edge Removed 
+Gestoppt, Daten geloescht.
+ Image shai-hulud-lab-sink Building 
+ Image shai-hulud-lab-victim-a Building 
+ Image shai-hulud-lab-victim-b Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 1.45kB 0.1s done
+#1 DONE 0.1s
+
+#2 [victim-a internal] load build definition from Dockerfile
+#2 transferring dockerfile: 541B 0.0s done
+#2 DONE 0.0s
+
+#3 [sink internal] load build definition from Dockerfile
+#3 transferring dockerfile: 172B done
+#3 DONE 0.0s
+
+#4 [sink internal] load metadata for docker.io/library/node:22-alpine
+#4 DONE 0.5s
+
+#5 [victim-b internal] load .dockerignore
+#5 transferring context: 2B done
+#5 DONE 0.0s
+
+#6 [sink internal] load .dockerignore
+#6 transferring context: 2B done
+#6 DONE 0.0s
+
+#7 [victim-a internal] load build context
+#7 transferring context: 27B done
+#7 DONE 0.0s
+
+#8 [victim-b 1/3] FROM docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+#8 resolve docker.io/library/node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a 0.0s done
+#8 DONE 0.0s
+
+#9 [victim-a 2/3] WORKDIR /work
+#9 CACHED
+
+#10 [victim-b 3/3] COPY npmrc /root/.npmrc
+#10 CACHED
+
+#11 [sink internal] load build context
+#11 transferring context: 63B done
+#11 DONE 0.0s
+
+#12 [sink 2/5] WORKDIR /app
+#12 CACHED
+
+#13 [sink 3/5] COPY package.json ./
+#13 CACHED
+
+#14 [sink 4/5] COPY server.js ./
+#14 CACHED
+
+#15 [sink 5/5] RUN mkdir -p /app/data
+#15 CACHED
+
+#16 [sink] exporting to image
+#16 exporting layers done
+#16 exporting manifest sha256:6e37df4090f3b4a437f3ffbd9fcc34cbd02c73931b32c93f4843a0c0170b3b23 0.0s done
+#16 exporting config sha256:b283e91a9288de84c0a06ed9ff00aeb3163ac8f2bdd8a85f7484f5dd131bcbff
+#16 exporting config sha256:b283e91a9288de84c0a06ed9ff00aeb3163ac8f2bdd8a85f7484f5dd131bcbff done
+#16 exporting attestation manifest sha256:3cf526147c05adde86bae0da3d7f3bbff929639fa0748f898292347f2369f3e1
+#16 ...
+
+#17 [victim-b] exporting to image
+#17 exporting layers done
+#17 exporting manifest sha256:f9f8296992db5dac82bc9f15cab43576e32fe9eae1358cb0065d97ff6d625519 done
+#17 exporting config sha256:0be719c8027c07e172cb717b00a6c4b123afe6f73bb63262304b1d72298a747f done
+#17 exporting attestation manifest sha256:9fd50d9e4bb9f0fe3a2d8e83e84018120eadac8a23141c41be4ba0a5ba1abd10 0.1s done
+#17 exporting manifest list sha256:717ce2807720848b503d939d0ffbf8593f2bb3077d02daa171afd145955432f9 0.0s done
+#17 naming to docker.io/library/shai-hulud-lab-victim-b:latest 0.0s done
+#17 unpacking to docker.io/library/shai-hulud-lab-victim-b:latest 0.0s done
+#17 DONE 0.2s
+
+#18 [victim-a] exporting to image
+#18 exporting layers done
+#18 exporting manifest sha256:32855a68465eeb856c0d9f248af30f44d39fc414164a08d8362ae751e7f8c337 0.0s done
+#18 exporting config sha256:f653c880b42ea29f022e4d9315970c35c76f9ab6d5ec47c09f639d7d08c3709a done
+#18 exporting attestation manifest sha256:55fec76455fc494d98982eb0135fc935c59d023d66f7aa4111bc3a720463bbee 0.1s done
+#18 exporting manifest list sha256:1423570dc2ec4b52423f55ee7a7d0e61793ae72b588679da015cdfcbcd55031a 0.0s done
+#18 naming to docker.io/library/shai-hulud-lab-victim-a:latest done
+#18 unpacking to docker.io/library/shai-hulud-lab-victim-a:latest 0.0s done
+#18 DONE 0.3s
+
+#16 [sink] exporting to image
+#16 exporting attestation manifest sha256:3cf526147c05adde86bae0da3d7f3bbff929639fa0748f898292347f2369f3e1 0.1s done
+#16 exporting manifest list sha256:86444276df2332aedc64e547f3c595d3adea45844bd6e196d3d1dd907facd6c1 0.0s done
+#16 naming to docker.io/library/shai-hulud-lab-sink:latest done
+#16 unpacking to docker.io/library/shai-hulud-lab-sink:latest 0.0s done
+#16 DONE 0.3s
+
+#19 [victim-b] resolving provenance for metadata file
+#19 DONE 0.1s
+
+#20 [victim-a] resolving provenance for metadata file
+#20 DONE 0.1s
+
+#21 [sink] resolving provenance for metadata file
+#21 DONE 0.0s
+ Image shai-hulud-lab-sink Built 
+ Image shai-hulud-lab-victim-a Built 
+ Image shai-hulud-lab-victim-b Built 
+ Network shai-hulud-lab_edge Creating 
+ Network shai-hulud-lab_edge Created 
+ Network shai-hulud-lab_lab Creating 
+ Network shai-hulud-lab_lab Created 
+ Volume shai-hulud-lab_verdaccio-storage Creating 
+ Volume shai-hulud-lab_verdaccio-storage Created 
+ Container lab-sink Creating 
+ Container lab-verdaccio Creating 
+ Container lab-sink Created 
+ Container lab-verdaccio Created 
+ Container lab-victim-a Creating 
+ Container lab-victim-b Creating 
+ Container lab-victim-a Created 
+ Container lab-victim-b Created 
+ Container lab-verdaccio Starting 
+ Container lab-sink Starting 
+ Container lab-verdaccio Started 
+ Container lab-sink Started 
+ Container lab-victim-b Starting 
+ Container lab-victim-a Starting 
+ Container lab-victim-b Started 
+ Container lab-victim-a Started 
+Registry: http://localhost:4873
+Sink:     http://localhost:9000

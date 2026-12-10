@@ -1,0 +1,130 @@
+# Shai-Hulud Lab - abgeschottete Testumgebung.
+# Netze:
+#   lab   intern, kein Internet - hier haengen die Opfer (victim-a/b)
+#   edge  Bridge - Host-Zugriff auf die Infrastruktur (Ports)
+
+services:
+  verdaccio:
+    image: verdaccio/verdaccio:6
+    container_name: lab-verdaccio
+    restart: unless-stopped
+    ports:
+      - "4873:4873"
+    volumes:
+      - ./verdaccio/config.yaml:/verdaccio/conf/config.yaml:ro
+      - verdaccio-storage:/verdaccio/storage
+    networks:
+      - lab
+      - edge
+
+  sink:
+    build: ./sink
+    container_name: lab-sink
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    volumes:
+      - ./sink/data:/app/data
+    networks:
+      - lab
+      - edge
+
+  scanner-web:
+    build: ./scanner-web
+    container_name: lab-scanner-web
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./packages:/lab-packages:ro
+    networks:
+      - edge
+      - lab
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+
+  victim-a:
+    build: ./victim
+    container_name: lab-victim-a
+    restart: unless-stopped
+    environment:
+      CANARY_NPM_TOKEN: "CANARY-npm-victimA-0000-DO-NOT-USE"
+      CANARY_GIT_TOKEN: "CANARY-git-victimA-0000-DO-NOT-USE"
+      SINK_URL: "http://sink:9000/collect"
+      NPM_REGISTRY: "http://verdaccio:4873"
+    networks:
+      - lab
+    depends_on:
+      - verdaccio
+      - sink
+
+  victim-b:
+    build: ./victim
+    container_name: lab-victim-b
+    restart: unless-stopped
+    environment:
+      CANARY_NPM_TOKEN: "CANARY-npm-victimB-0000-DO-NOT-USE"
+      CANARY_GIT_TOKEN: "CANARY-git-victimB-0000-DO-NOT-USE"
+      SINK_URL: "http://sink:9000/collect"
+      NPM_REGISTRY: "http://verdaccio:4873"
+    networks:
+      - lab
+    depends_on:
+      - verdaccio
+      - sink
+
+  # Gehaerteter Wegwerf-Container fuer Phase 2 (komplett ohne Netzwerk)
+  sandbox-runner:
+    build: ./victim
+    image: shai-hulud-lab-victim-a
+    profiles: ["sandbox"]
+    user: "node"
+    read_only: true
+    working_dir: /work
+    volumes:
+      - ./sandbox-work:/work
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 1.0
+    network_mode: "none"
+    environment:
+      CANARY_NPM_TOKEN: "CANARY-npm-sandbox-0000-DO-NOT-USE"
+      CANARY_GIT_TOKEN: "CANARY-git-sandbox-0000-DO-NOT-USE"
+      SINK_URL: "http://sink:9000/collect"
+      npm_config_cache: "/tmp/npm-cache"
+      HOME: "/tmp"
+    command: ["sh", "-lc", "tail -f /dev/null"]
+
+  gitea:
+    image: gitea/gitea:1.22
+    container_name: lab-gitea
+    restart: unless-stopped
+    profiles: ["git"]
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__server__ROOT_URL: "http://localhost:3000/"
+    ports:
+      - "3000:3000"
+    volumes:
+      - gitea-data:/data
+    networks:
+      - lab
+      - edge
+
+networks:
+  lab:
+    internal: true
+  edge:
+    driver: bridge
+
+volumes:
+  verdaccio-storage:
+  gitea-data:

@@ -1,0 +1,10 @@
+{
+  "name": "lab-sink",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Faengt im Labor abgeflossene Test-Daten ab (Ersatz fuer webhook.site)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

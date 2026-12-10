@@ -1,0 +1,5 @@
+registry=http://verdaccio:4873/
+# Im Labor duerfen Install-Scripts laufen (das ist ja genau der Mechanismus,
+# den ihr untersucht). Fuer den Schutz-Versuch koennt ihr sie mit
+#   npm install --ignore-scripts
+# oder dauerhaft hier mit  ignore-scripts=true  abschalten.

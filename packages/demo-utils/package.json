@@ -1,0 +1,7 @@
+{
+  "name": "demo-utils",
+  "version": "1.0.0",
+  "description": "Harmloses Lab-Paket Nr. 2. Ziel des Verbreitungs-Schritts (ein Hop).",
+  "main": "index.js",
+  "license": "MIT"
+}

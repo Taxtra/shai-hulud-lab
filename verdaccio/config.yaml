@@ -1,0 +1,19 @@
+# Verdaccio - lokale npm-Registry fuer das Labor
+# Doku: https://verdaccio.org/docs/configuration
+
+storage: /verdaccio/storage
+
+# KEIN Uplink zu npmjs.org. Alles, was es hier gibt, habt ihr selbst veroeffentlicht.
+# (Wenn ihr echte Pakete als Abhaengigkeiten braucht, koennt ihr spaeter einen
+#  uplink ergaenzen - fuer das Labor bewusst weggelassen, damit es offline bleibt.)
+uplinks: {}
+
+packages:
+  '**':
+    access: $all
+    publish: $all     # anonymes Publish erlaubt -> reibungsloser Lab-Start.
+    unpublish: $all    # Fuer eine realistischere Demo (Publish nur mit Token) siehe README.
+
+log: { type: stdout, format: pretty, level: http }
+
+listen: 0.0.0.0:4873
