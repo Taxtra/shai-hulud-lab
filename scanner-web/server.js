@@ -156,28 +156,143 @@ function staticScan(workdir) {
   };
 }
 
-function buildBwrapArgs(workdir, cmdArgs) {
-  return [
+// Rechte, die man der Sandbox geben/nehmen kann. Defaults = bisheriges, strenges Verhalten.
+const DEFAULT_PERMS = {
+  net: false,       // Netzwerk erlauben (kein --unshare-net)
+  pid: true,        // eigener PID-Namespace (--unshare-pid)
+  env: true,        // Koeder-Tokens/SINK_URL als Env-Variablen sichtbar
+  writeWork: true,  // Projektordner /work beschreibbar (--bind statt --ro-bind)
+  decoy: false      // Koeder-.npmrc unter $HOME (/tmp/.npmrc) sichtbar
+};
+const PERM_KEYS = Object.keys(DEFAULT_PERMS);
+
+function normalizePerms(input) {
+  const out = { ...DEFAULT_PERMS };
+  if (input && typeof input === "object") {
+    for (const k of PERM_KEYS) {
+      if (typeof input[k] === "boolean") out[k] = input[k];
+    }
+  }
+  return out;
+}
+
+function buildBwrapArgs(workdir, cmdArgs, permsIn = {}, opts = {}) {
+  const p = normalizePerms(permsIn);
+  const args = [
     "--ro-bind", "/", "/",
     "--dev", "/dev",
     "--proc", "/proc",
     "--tmpfs", "/tmp",
     "--tmpfs", "/app",
-    "--bind", workdir, "/work",
-    "--chdir", "/work",
-    "--unshare-net",
-    "--unshare-pid",
+    p.writeWork ? "--bind" : "--ro-bind", workdir, "/work"
+  ];
+  if (p.decoy && opts.decoyFile) args.push("--ro-bind", opts.decoyFile, "/tmp/.npmrc");
+  args.push("--chdir", "/work");
+  if (!p.net) args.push("--unshare-net");
+  if (p.pid) args.push("--unshare-pid");
+  args.push(
     "--die-with-parent",
     "--clearenv",
     "--setenv", "PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "--setenv", "HOME", "/tmp",
-    "--setenv", "NPM_CONFIG_CACHE", "/tmp/.npm",
-    "--setenv", "SINK_URL", "http://sink:9000/collect",
-    "--setenv", "CANARY_NPM_TOKEN", "CANARY-npm-bwrap-0000-DO-NOT-USE",
-    "--setenv", "CANARY_GIT_TOKEN", "CANARY-git-bwrap-0000-DO-NOT-USE",
-    "--",
-    ...cmdArgs
-  ];
+    "--setenv", "NPM_CONFIG_CACHE", "/tmp/.npm"
+  );
+  if (p.env) {
+    args.push(
+      "--setenv", "SINK_URL", "http://sink:9000/collect",
+      "--setenv", "CANARY_NPM_TOKEN", "CANARY-npm-bwrap-0000-DO-NOT-USE",
+      "--setenv", "CANARY_GIT_TOKEN", "CANARY-git-bwrap-0000-DO-NOT-USE"
+    );
+  }
+  for (const [k, v] of Object.entries(opts.extraEnv || {})) args.push("--setenv", k, v);
+  args.push("--", ...cmdArgs);
+  return args;
+}
+
+const LAB_REGISTRY = "http://verdaccio:4873";
+const NPM_REGISTRY = "https://registry.npmjs.org/";
+const PKG_SPEC_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(@[a-zA-Z0-9._-]+)?$/;
+
+// Sandbox-Playground: ein Paket aus der Lab-Registry installieren, mit frei waehlbaren Rechten.
+async function runSandboxPlayground({ pkg, registry, mode, scripts, testCode, perms: permsIn }) {
+  testCode = typeof testCode === "string" ? testCode.trim().slice(0, 1000) : "";
+  const specs = String(pkg || "").split(/[\s,]+/).filter(Boolean);
+  if (specs.length === 0 || specs.length > 10 || !specs.every((x) => PKG_SPEC_RE.test(x))) {
+    throw new Error("Ungueltige Paketliste (max. 10, z.B. express esbuild@0.25.0 oder demo-colors).");
+  }
+  pkg = specs.join(" ");
+  const registryUrl = registry === "npm" ? NPM_REGISTRY : LAB_REGISTRY;
+  if (mode !== "twophase" && mode !== "full") throw new Error("Unbekannter Ausfuehrungsmodus.");
+  const perms = normalizePerms(permsIn);
+  const runScripts = scripts !== false;
+
+  const id = crypto.randomBytes(6).toString("hex");
+  const workdir = path.join(SCANS_ROOT, `play-${id}`);
+  const decoyDir = path.join(SCANS_ROOT, `decoy-${id}`);
+  fs.mkdirSync(workdir, { recursive: true });
+  fs.mkdirSync(decoyDir, { recursive: true });
+  fs.writeFileSync(path.join(workdir, "package.json"), JSON.stringify({ name: "sandbox-play", version: "1.0.0", private: true }));
+  const decoyFile = path.join(decoyDir, ".npmrc");
+  fs.writeFileSync(decoyFile, "//verdaccio:4873/:_authToken=CANARY-npmrc-decoy-0000-DO-NOT-USE\n");
+
+  try {
+    const extraEnv = { NPM_CONFIG_REGISTRY: registryUrl };
+    const scriptFlags = runScripts ? ["--foreground-scripts"] : ["--ignore-scripts"];
+    const steps = [];
+    let phase1 = null;
+
+    let sandboxCmd;
+    if (mode === "twophase") {
+      // Download ausserhalb (braucht Registry), Skripte danach in bwrap
+      phase1 = await runCmd("npm", ["install", ...specs, "--ignore-scripts", "--no-audit", "--no-fund"], {
+        cwd: workdir,
+        timeoutMs: 180000,
+        env: { ...process.env, NPM_CONFIG_REGISTRY: registryUrl }
+      });
+      sandboxCmd = ["npm", "rebuild", ...scriptFlags];
+    } else {
+      sandboxCmd = ["npm", "install", ...specs, "--no-audit", "--no-fund", ...scriptFlags];
+    }
+
+    const beforeSnap = snapshotFiles(workdir);
+    const bwrapArgs = buildBwrapArgs(workdir, sandboxCmd, perms, { decoyFile, extraEnv });
+    const res = await runCmd("bwrap", bwrapArgs, { timeoutMs: 180000 });
+
+    // Lade-Test: laesst sich jedes Paket unter denselben Rechten noch require()n?
+    const loadChecks = [];
+    const checkCmds = testCode
+      ? [{ name: "Eigener Test-Code", cmd: ["node", "-e", testCode] }]
+      : specs.map((spec) => {
+          const name = spec.replace(/^(@?[^@]+).*$/, "$1");
+          return { name, cmd: ["node", "-e", "require(process.argv[1]); console.log('geladen')", name] };
+        });
+    for (const c of checkCmds) {
+      const chk = await runCmd("bwrap", buildBwrapArgs(workdir, c.cmd, perms, { decoyFile, extraEnv }), { timeoutMs: 30000 });
+      loadChecks.push({ name: c.name, ok: chk.exitCode === 0, output: chk.output.split("\n").slice(0, 6).join("\n") });
+    }
+    const afterSnap = snapshotFiles(workdir);
+
+    const artifactsCreated = [];
+    for (const rel of afterSnap.keys()) {
+      if (!beforeSnap.has(rel) && !rel.startsWith("node_modules" + path.sep) ) artifactsCreated.push(rel);
+    }
+
+    return {
+      pkg,
+      registry: registry === "npm" ? "npm" : "lab",
+      loadChecks,
+      mode,
+      perms,
+      scripts: runScripts,
+      commandLine: "bwrap " + bwrapArgs.join(" "),
+      phase1,
+      sandbox: res,
+      artifactsCreated
+    };
+  } finally {
+    fs.rmSync(workdir, { recursive: true, force: true });
+    fs.rmSync(decoyDir, { recursive: true, force: true });
+  }
 }
 
 async function runScan({ mode, url, pkg }) {
@@ -308,6 +423,9 @@ const HTML_PAGE = `<!DOCTYPE html>
     ul { margin: 0.5rem 0; padding-left: 1.25rem; }
     .hint { color: #fca5a5; font-weight: 600; }
     .ok { color: #86efac; font-weight: 600; }
+    select { padding: 0.65rem 0.85rem; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 0.95rem; }
+    .perms { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0.4rem 1rem; margin: 0.9rem 0 0.4rem; }
+    .perms label { cursor: pointer; }
   </style>
 </head>
 <body>
@@ -327,10 +445,88 @@ const HTML_PAGE = `<!DOCTYPE html>
     </div>
   </div>
 
+  <div class="card">
+    <h2 style="margin-top:0;">Sandbox-Playground: npm install mit eigenen Rechten</h2>
+    <p class="sub" style="margin-bottom:0.75rem;">Installiert ein Paket aus der Lab-Registry (erst <code>publish-packages</code> ausfuehren) in bubblewrap. Rechte per Haken geben oder nehmen und vergleichen, was passiert.</p>
+    <div class="row">
+      <input id="pgPkg" type="text" value="demo-colors" placeholder="Pakete, durch Leerzeichen getrennt, z.B. express esbuild" />
+      <select id="pgReg">
+        <option value="lab">Lab-Registry (demo-colors, demo-build, demo-utils)</option>
+        <option value="npm">npmjs.org (echte Pakete)</option>
+      </select>
+      <select id="pgMode">
+        <option value="twophase">2 Phasen: Download aussen, Skripte in bwrap</option>
+        <option value="full">Alles in bwrap (npm install komplett)</option>
+      </select>
+    </div>
+    <input id="pgTest" type="text" style="margin-top:0.6rem; width:100%; box-sizing:border-box;" placeholder="Optional: Test-Code, z.B. new (require('better-sqlite3'))(':memory:'); console.log('ok')" />
+    <div class="perms">
+      <label><input type="checkbox" id="pgScripts" checked> Lifecycle-Skripte ausfuehren</label>
+      <label><input type="checkbox" id="pgNet"> Netzwerk erlauben (sonst <code>--unshare-net</code>)</label>
+      <label><input type="checkbox" id="pgEnv" checked> Env-Variablen sichtbar (Canary-Tokens, SINK_URL)</label>
+      <label><input type="checkbox" id="pgDecoy"> Koeder-<code>~/.npmrc</code> sichtbar</label>
+      <label><input type="checkbox" id="pgWrite" checked> Projektordner beschreibbar</label>
+      <label><input type="checkbox" id="pgPid" checked> Eigener PID-Namespace (<code>--unshare-pid</code>)</label>
+    </div>
+    <p class="sub" style="margin:0.5rem 0;">Hinweis: im Modus „Alles in bwrap“ braucht <code>npm install</code> selbst das Netzwerk, sonst scheitert schon der Download.</p>
+    <button onclick="runPlayground()">Sandbox ausfuehren</button>
+  </div>
+
+  <div id="pgOut"></div>
+
   <div id="status"></div>
   <div id="output"></div>
 
   <script>
+    async function runPlayground() {
+      const payload = {
+        pkg: document.getElementById('pgPkg').value.trim(),
+        registry: document.getElementById('pgReg').value,
+        testCode: document.getElementById('pgTest').value,
+        mode: document.getElementById('pgMode').value,
+        scripts: document.getElementById('pgScripts').checked,
+        perms: {
+          net: document.getElementById('pgNet').checked,
+          env: document.getElementById('pgEnv').checked,
+          decoy: document.getElementById('pgDecoy').checked,
+          writeWork: document.getElementById('pgWrite').checked,
+          pid: document.getElementById('pgPid').checked
+        }
+      };
+      setBusy(true, 'Sandbox laeuft...');
+      document.getElementById('pgOut').innerHTML = '';
+      try {
+        const res = await fetch('/api/sandbox', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.error || 'Unbekannter Fehler');
+        const p1 = d.phase1
+          ? '<p><strong>Phase 1 (Download, --ignore-scripts):</strong> Exit ' + d.phase1.exitCode + '</p>' + (d.phase1.exitCode !== 0 ? '<pre>' + esc(d.phase1.output) + '</pre>' : '')
+          : '';
+        const checks = (d.loadChecks || []).map(c =>
+          '<li>' + (c.ok ? '<span class="ok">OK</span>' : '<span class="hint">FEHLER</span>') +
+          ' <code>' + esc(c.name) + '</code>' + (c.ok ? '' : '<pre>' + esc(c.output) + '</pre>') + '</li>').join('');
+        const checksHtml = checks ? '<p><strong>Funktionstest (unter denselben Rechten):</strong></p><ul>' + checks + '</ul>' : '';
+        const arts = d.artifactsCreated.length
+          ? '<p class="ok">Neue Dateien: ' + d.artifactsCreated.map(a => '<code>' + esc(a) + '</code>').join(', ') + '</p>'
+          : '';
+        document.getElementById('pgOut').innerHTML =
+          '<div class="card"><h3 style="margin-top:0;">Playground: ' + esc(d.pkg) + '</h3>' +
+          '<p>bwrap-Aufruf:</p><pre>' + esc(d.commandLine) + '</pre>' +
+          p1 +
+          '<p><strong>Sandbox-Lauf:</strong> Exit ' + d.sandbox.exitCode + ', ' + d.sandbox.durationMs + ' ms' + (d.sandbox.timedOut ? ' (Timeout)' : '') + '</p>' +
+          '<pre>' + esc(d.sandbox.output || '(keine Ausgabe)') + '</pre>' +
+          checksHtml + arts +
+          '<p class="sub">Ob etwas beim Sink angekommen ist, siehst du unter <code>http://localhost:9000</code>.</p></div>';
+        setBusy(false, '');
+      } catch (err) {
+        setBusy(false, '<span class="hint">Fehler: ' + esc(err.message) + '</span>');
+      }
+    }
+
     function setBusy(busy, msg) {
       document.querySelectorAll('button').forEach(b => b.disabled = busy);
       document.getElementById('status').innerHTML = msg ? '<div class="card">' + msg + '</div>' : '';
@@ -425,6 +621,23 @@ const server = http.createServer((req, res) => {
       try {
         const payload = JSON.parse(body || "{}");
         const report = await runScan(payload);
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify(report));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/api/sandbox") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk.toString(); });
+    req.on("end", async () => {
+      try {
+        const payload = JSON.parse(body || "{}");
+        const report = await runSandboxPlayground(payload);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify(report));
       } catch (err) {

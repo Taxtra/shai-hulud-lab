@@ -1,0 +1,13 @@
+{
+  "name": "shop-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Beispiel-Projekt fuer die Praesentation: eine kleine App mit drei Abhaengigkeiten, eine davon kompromittiert.",
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "dependencies": {
+    "demo-build": "1.0.0",
+    "demo-colors": "1.0.2",
+    "demo-utils": "1.0.0"
+  }
+}

@@ -1,0 +1,27 @@
+# Zusatz fuer die Praesentation: ein Opfer-Container MIT bubblewrap.
+# Haengt am bestehenden Lab-Netz (erst ../scripts/up.ps1 starten).
+name: shai-hulud-demo
+
+services:
+  victim-safe:
+    build: ./victim-safe
+    container_name: demo-victim-safe
+    environment:
+      # gleiche "Geheimnisse" wie bei victim-a: der Unterschied soll allein safe-install sein
+      CANARY_NPM_TOKEN: "CANARY-npm-victimSAFE-0000-DO-NOT-USE"
+      CANARY_GIT_TOKEN: "CANARY-git-victimSAFE-0000-DO-NOT-USE"
+      SINK_URL: "http://sink:9000/collect"
+      NPM_CONFIG_REGISTRY: "http://verdaccio:4873"
+    cap_add: [SYS_ADMIN, NET_ADMIN]
+    security_opt:
+      - seccomp:unconfined
+      - apparmor:unconfined
+    volumes:
+      - ../scripts/safe-install.js:/tools/safe-install.js:ro
+      - ./policies:/policies:ro
+    networks: [lab]
+
+networks:
+  lab:
+    external: true
+    name: shai-hulud-lab_lab

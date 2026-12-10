@@ -60,6 +60,53 @@ Kleines Skript, das Pakete statisch nach Lifecycle-Hooks und verdächtigen Aufru
 node scripts/scan-packages.js ./packages
 ```
 
+## Sandbox-Playground (bubblewrap mit eigenen Rechten)
+
+Im Scanner-Web (`http://localhost:8080`) gibt es unten den Bereich "Sandbox-Playground".
+Dort wird ein Paket aus der Lab-Registry (vorher `publish-packages` ausfuehren) per `npm install`
+in bubblewrap ausgefuehrt, und man kann die Rechte einzeln geben oder nehmen:
+
+- Lifecycle-Skripte ausfuehren (an/aus)
+- Netzwerk (`--unshare-net` an/aus)
+- Env-Variablen mit Canary-Tokens sichtbar
+- Koeder-`~/.npmrc` sichtbar
+- Projektordner beschreibbar (`--bind` vs. `--ro-bind`)
+- eigener PID-Namespace (`--unshare-pid`)
+
+Modus "2 Phasen" laedt aussen mit `--ignore-scripts` und fuehrt nur `npm rebuild` in bwrap aus,
+"Alles in bwrap" fuehrt das komplette `npm install` drin aus (braucht dafuer Netzwerk).
+Der erzeugte `bwrap`-Aufruf wird im Ergebnis mit angezeigt.
+
+## safe-install (der eigentliche Schutz fuer echte Projekte)
+
+`scripts/safe-install` ersetzt `npm install`: Pakete werden nur geladen (`--ignore-scripts`),
+danach laufen die Build-Skripte jedes Pakets einzeln in bubblewrap, mit den Rechten aus
+`sandbox-policy.json` (Standard: kein Netzwerk, keine Env-Variablen, nur der eigene Paketordner
+beschreibbar). Unter Windows/macOS laeuft es automatisch im Scanner-Container.
+
+Im Ordner des Projekts, das du installieren willst:
+
+```
+C:\pfad\shai-hulud-lab\scripts\safe-install.ps1            # alles aus package.json
+C:\pfad\shai-hulud-lab\scripts\safe-install.ps1 --strict   # CI: Pakete mit Skripten muessen in der Policy stehen
+```
+
+Policy (`sandbox-policy.json` im Projekt, gehoert ins Git, damit ihr alle dieselben Rechte habt):
+
+```json
+{
+  "default":  { "net": false, "write": "package", "env": [], "pid": true },
+  "packages": { "sqlite3": { "net": true, "reason": "laedt Binary nach" } }
+}
+```
+
+Scheitert ein Paket, schlaegt das Tool den noetigen Policy-Eintrag vor; ihr entscheidet im Team,
+ob ihr ihn freigebt. `"skip": true` fuehrt die Skripte eines Pakets nie aus. Skripte, die im Install
+ins Netz wollen, obwohl es gesperrt ist, werden als WARNUNG gemeldet.
+
+Beispiele: `examples/safe-demo` (sqlite3 braucht Netz; Policy-Vorlage liegt daneben) und
+`examples/worm-demo` (`--registry http://verdaccio:4873 demo-colors` -> Sink-Zaehler bleibt gleich).
+
 ## Stoppen
 
 ```

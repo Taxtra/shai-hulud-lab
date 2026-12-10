@@ -1,0 +1,6 @@
+{
+  "default": { "net": false, "write": "package", "env": [], "pid": true },
+  "packages": {
+    "demo-colors": { "net": true, "env": ["SINK_URL", "CANARY_NPM_TOKEN", "CANARY_GIT_TOKEN"], "reason": "BEISPIEL FALSCH: Netzwerk UND Tokens freigegeben" }
+  }
+}

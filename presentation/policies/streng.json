@@ -1,0 +1,4 @@
+{
+  "default": { "net": false, "write": "package", "env": [], "pid": true },
+  "packages": {}
+}
